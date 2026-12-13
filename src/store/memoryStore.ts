@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ScanReport } from '../engine/urlAnalyzer.js';
 
 export interface WatchlistItem {
@@ -48,9 +50,67 @@ export class LinkSentryStore {
   private reports: CommunityReport[] = [];
   private payments: Map<string, PaymentRecord> = new Map();
   private proUsers: Set<string> = new Set();
+  private persistPath: string | null;
 
-  constructor() {
-    this.seedInitialEvidence();
+  constructor(persistPath?: string | null) {
+    this.persistPath =
+      persistPath === undefined
+        ? process.env.NODE_ENV === 'test'
+          ? null
+          : path.resolve(process.cwd(), 'data', 'linksentry-store.json')
+        : persistPath;
+    if (!this.loadFromDisk()) {
+      this.seedInitialEvidence();
+      this.saveToDisk();
+    }
+  }
+
+  private loadFromDisk(): boolean {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return false;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, 'utf8')) as {
+        scans?: ScanReport[];
+        watchlist?: WatchlistItem[];
+        reports?: CommunityReport[];
+        payments?: PaymentRecord[];
+        proUsers?: string[];
+      };
+      if (Array.isArray(raw.scans)) this.scans = raw.scans;
+      if (Array.isArray(raw.watchlist)) this.watchlist = raw.watchlist;
+      if (Array.isArray(raw.reports)) this.reports = raw.reports;
+      if (Array.isArray(raw.payments)) {
+        raw.payments.forEach((p) => this.payments.set(p.paymentId, p));
+      }
+      if (Array.isArray(raw.proUsers)) {
+        raw.proUsers.forEach((u) => this.proUsers.add(u));
+      }
+      return this.reports.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(
+        this.persistPath,
+        JSON.stringify(
+          {
+            scans: this.scans.slice(0, 50),
+            watchlist: this.watchlist.slice(0, 200),
+            reports: this.reports.slice(0, 100),
+            payments: Array.from(this.payments.values()).slice(-100),
+            proUsers: Array.from(this.proUsers)
+          },
+          null,
+          2
+        )
+      );
+    } catch {
+      // Non-fatal on ephemeral read-only filesystems
+    }
   }
 
   private seedInitialEvidence(): void {
@@ -94,6 +154,7 @@ export class LinkSentryStore {
   recordScan(report: ScanReport): void {
     this.scans.unshift(report);
     if (this.scans.length > 50) this.scans.pop();
+    this.saveToDisk();
   }
 
   getRecentScans(limit = 15): ScanReport[] {
@@ -121,6 +182,7 @@ export class LinkSentryStore {
       lastReceiptSha256: report.receiptSha256
     };
     this.watchlist.unshift(item);
+    this.saveToDisk();
     return item;
   }
 
@@ -133,6 +195,7 @@ export class LinkSentryStore {
     item.lastReceiptSha256 = report.receiptSha256;
     item.driftDetected =
       report.verdict !== item.baselineVerdict || Math.abs(report.riskScore - item.baselineScore) >= 15;
+    this.saveToDisk();
     return item;
   }
 
@@ -140,6 +203,7 @@ export class LinkSentryStore {
     const idx = this.watchlist.findIndex((w) => w.id === id && w.owner === owner);
     if (idx === -1) return false;
     this.watchlist.splice(idx, 1);
+    this.saveToDisk();
     return true;
   }
 
@@ -169,6 +233,7 @@ export class LinkSentryStore {
     };
     this.reports.unshift(entry);
     if (this.reports.length > 100) this.reports.pop();
+    this.saveToDisk();
     return entry;
   }
 
@@ -177,6 +242,7 @@ export class LinkSentryStore {
     if (record.status === 'completed') {
       this.proUsers.add(record.username);
     }
+    this.saveToDisk();
   }
 
   isProUser(username: string): boolean {
