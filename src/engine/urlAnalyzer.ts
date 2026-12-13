@@ -9,6 +9,7 @@ import {
   matchOfficialPiDomain
 } from '../registry/piOfficialRegistry.js';
 import { checkUrlSsrfSafe } from './ssrfGuard.js';
+import { pinnedHttpGet } from './pinnedFetch.js';
 
 export type RiskVerdict =
   | 'OFFICIAL_PI'
@@ -101,10 +102,20 @@ export function levenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk',
+  'com.au', 'net.au', 'org.au',
+  'com.br', 'com.tr', 'com.mx', 'co.jp', 'co.kr', 'co.in', 'com.sg', 'com.cn'
+]);
+
 function getRegistrableBase(host: string): string {
   const parts = host.toLowerCase().split('.').filter(Boolean);
   if (parts.length <= 2) return host.toLowerCase();
-  return parts.slice(-2).join('.');
+  const lastTwo = parts.slice(-2).join('.');
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
 }
 
 function getTld(host: string): string {
@@ -412,25 +423,19 @@ export async function analyzeUrl(
           break;
         }
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        let res: Response;
-        try {
-          res = await fetch(currentUrl, {
-            method: 'GET',
-            redirect: 'manual',
-            signal: controller.signal,
-            headers: {
-              'User-Agent': 'LinkSentry-PiGuard/1.0 (+https://developers.minepi.com)',
-              'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5'
-            }
-          });
-        } finally {
-          clearTimeout(timer);
+        const pinnedIp = hopSsrf.resolvedIps[0];
+        if (!pinnedIp) {
+          liveProbeStatus = 'dns_nxdomain';
+          break;
         }
 
-        if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-          const nextLocation = new URL(res.headers.get('location')!, currentUrl).href;
+        const res = await pinnedHttpGet(hopParsed, pinnedIp, {
+          timeoutMs,
+          maxBytes: 128 * 1024
+        });
+
+        if (res.status >= 300 && res.status < 400 && res.location) {
+          const nextLocation = new URL(res.location, currentUrl).href;
           redirects.push({
             url: currentUrl,
             status: res.status,
@@ -470,24 +475,9 @@ export async function analyzeUrl(
           }
         }
 
-        // Static HTML inspection (capped at 128 KB, ZERO JS execution)
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html') && !official.entry?.passphraseAllowed) {
-          const reader = res.body?.getReader();
-          let html = '';
-          const decoder = new TextDecoder();
-          let bytesRead = 0;
-          const maxBytes = 128 * 1024;
-          if (reader) {
-            while (bytesRead < maxBytes) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              bytesRead += value.byteLength;
-              html += decoder.decode(value, { stream: true });
-            }
-            reader.cancel().catch(() => {});
-          }
-
+        // Static HTML inspection (exact 128 KB slice from pinnedHttpGet, ZERO JS execution)
+        if (res.contentType.includes('text/html') && !official.entry?.passphraseAllowed) {
+          const html = res.bodyText;
           for (const rule of CREDENTIAL_FORM_PATTERNS) {
             if (rule.regex.test(html)) {
               findings.push({

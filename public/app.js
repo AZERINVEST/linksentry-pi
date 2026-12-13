@@ -1,10 +1,20 @@
 const state = {
   user: null,
+  sessionToken: null,
   piConfig: { sandbox: true, network: 'Staging (Testnet)', hasApiKey: false },
+  demoPaymentsAllowed: false,
   lastReport: null
 };
 
 const $ = (id) => document.getElementById(id);
+
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (state.sessionToken) {
+    headers.Authorization = `Bearer ${state.sessionToken}`;
+  }
+  return headers;
+}
 
 function showToast(msg) {
   const el = $('toast');
@@ -95,6 +105,7 @@ async function initHealthAndPiSdk() {
     const res = await fetch('/api/health');
     const data = await res.json();
     state.piConfig = data.pi;
+    state.demoPaymentsAllowed = Boolean(data.demoPaymentsAllowed);
     updateAuthUi();
     if (window.Pi && typeof window.Pi.init === 'function') {
       window.Pi.init({ version: '2.0', sandbox: Boolean(data.pi.sandbox) });
@@ -103,7 +114,6 @@ async function initHealthAndPiSdk() {
     $('networkPill').textContent = 'Offline';
   }
 
-  // Deep-link routes (/proof, /privacy, #DEMO)
   if (location.pathname === '/proof') switchTab('proof');
   else if (location.pathname === '/privacy') switchTab('privacy');
   if (location.hash.toUpperCase() === '#DEMO') {
@@ -117,7 +127,13 @@ async function activateDemoSession(autoScan = false) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode: 'demo' })
   });
-  state.user = await res.json();
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.error || 'Demo session unavailable.');
+    return;
+  }
+  state.user = data;
+  state.sessionToken = data.sessionToken;
   updateAuthUi();
   showToast('Demo session active (@pioneer_demo — outside Pi Browser).');
   if (autoScan) {
@@ -136,14 +152,13 @@ async function connectPiAccount() {
 
   try {
     const auth = await window.Pi.authenticate(['username', 'payments'], async (incomplete) => {
-      if (incomplete?.identifier && incomplete?.transaction?.txid) {
+      if (incomplete?.identifier && incomplete?.transaction?.txid && state.sessionToken) {
         await fetch('/api/pi/payments/complete', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             paymentId: incomplete.identifier,
-            txid: incomplete.transaction.txid,
-            username: state.user?.username ?? 'pioneer_user'
+            txid: incomplete.transaction.txid
           })
         });
       }
@@ -155,7 +170,9 @@ async function connectPiAccount() {
       body: JSON.stringify({ accessToken: auth.accessToken })
     });
     if (!verify.ok) throw new Error('Server Pi verification failed');
-    state.user = await verify.json();
+    const data = await verify.json();
+    state.user = data;
+    state.sessionToken = data.sessionToken;
     updateAuthUi();
     showToast(`Signed in via Pi Network as @${state.user.username}`);
   } catch {
@@ -223,7 +240,7 @@ async function runSingleScan() {
   try {
     const res = await fetch('/api/scan', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ url, liveProbe: $('liveProbeToggle').checked })
     });
     const data = await res.json();
@@ -238,7 +255,8 @@ async function runSingleScan() {
 }
 
 async function unlockProPass() {
-  if (!state.user) await activateDemoSession(false);
+  if (!state.user || !state.sessionToken) await activateDemoSession(false);
+  if (!state.user || !state.sessionToken) return;
 
   const isLivePi = state.user.mode === 'pi_live' && window.Pi && typeof window.Pi.createPayment === 'function';
   if (isLivePi) {
@@ -246,21 +264,21 @@ async function unlockProPass() {
       {
         amount: 1.0,
         memo: 'LinkSentry Pro Pass (Bulk Scan + Unlimited Watchlist)',
-        metadata: { sku: 'bulk_pro_pass', username: state.user.username }
+        metadata: { sku: 'bulk_pro_pass' }
       },
       {
         onReadyForServerApproval: async (paymentId) => {
           await fetch('/api/pi/payments/approve', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paymentId, username: state.user.username, demo: false })
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ paymentId, demo: false })
           });
         },
         onReadyForServerCompletion: async (paymentId, txid) => {
           const res = await fetch('/api/pi/payments/complete', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paymentId, txid, username: state.user.username, demo: false })
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ paymentId, txid, demo: false })
           });
           if (res.ok) {
             state.user.isPro = true;
@@ -275,23 +293,32 @@ async function unlockProPass() {
     return;
   }
 
-  // Transparent Demo Payment simulation outside Pi Browser
+  if (!state.demoPaymentsAllowed) {
+    showToast('Simulated demo payments are disabled in production. Open LinkSentry inside Pi Browser / Pi Sandbox to pay 1.0 Pi.');
+    return;
+  }
+
   const demoPayId = `demo_pay_${Date.now()}`;
   const demoTx = `demo_tx_${Math.random().toString(16).slice(2, 10)}`;
-  await fetch('/api/pi/payments/approve', {
+  const appRes = await fetch('/api/pi/payments/approve', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentId: demoPayId, username: state.user.username, demo: true })
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ paymentId: demoPayId, demo: true })
   });
+  if (!appRes.ok) {
+    const err = await appRes.json().catch(() => ({}));
+    showToast(err.error || 'Demo approval rejected.');
+    return;
+  }
   const done = await fetch('/api/pi/payments/complete', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentId: demoPayId, txid: demoTx, username: state.user.username, demo: true })
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ paymentId: demoPayId, txid: demoTx, demo: true })
   });
   if (done.ok) {
     state.user.isPro = true;
     updateAuthUi();
-    showToast('Pro Pass unlocked (Demo Simulated Payment — outside Pi Browser).');
+    showToast('Pro Pass unlocked (Demo Simulated Payment — local dev only).');
   }
 }
 
@@ -302,19 +329,11 @@ async function runBulkScan() {
     .filter(Boolean);
   const res = await fetch('/api/scan/bulk', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      urls,
-      username: state.user?.username ?? '',
-      liveProbe: false
-    })
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ urls, liveProbe: false })
   });
   const data = await res.json();
-  if (res.status === 402) {
-    showToast(data.error);
-    return;
-  }
-  if (!res.ok) {
+  if (res.status === 402 || !res.ok) {
     showToast(data.error || 'Bulk scan failed');
     return;
   }
@@ -330,11 +349,15 @@ async function runBulkScan() {
 }
 
 async function loadWatchlist() {
-  if (!state.user) {
+  if (!state.user || !state.sessionToken) {
     $('watchlistContainer').innerHTML = '<p class="muted">Sign in with Pi (or click ⚡ #DEMO) to manage your personal Watchlist.</p>';
     return;
   }
-  const res = await fetch(`/api/watchlist?owner=${encodeURIComponent(state.user.username)}`);
+  const res = await fetch('/api/watchlist', { headers: authHeaders() });
+  if (!res.ok) {
+    $('watchlistContainer').innerHTML = '<p class="muted">Session expired — reconnect your Pi account.</p>';
+    return;
+  }
   const { items } = await res.json();
   if (!items.length) {
     $('watchlistContainer').innerHTML = '<p class="muted">No domains saved yet. Add an official or third-party Pi app above.</p>';
@@ -380,19 +403,17 @@ async function loadProofCenter() {
     .map((c) => `<div class="proof-card">✓ ${escapeHtml(c)}</div>`)
     .join('');
   $('proofJson').innerHTML = highlightJson({
+    version: data.version,
     piNetwork: data.pi,
+    demoPaymentsAllowed: data.demoPaymentsAllowed,
+    persistenceHealthy: data.persistenceHealthy,
     officialPiDomains: data.officialRegistry.map((d) => ({
       host: d.host,
       passphraseAllowed: d.passphraseAllowed
     })),
-    recentScansCount: data.recentScans.length,
-    recentReceipts: data.recentScans.slice(0, 5).map((s) => ({
-      hostname: s.hostname,
-      verdict: s.verdict,
-      riskScore: s.riskScore,
-      receiptSha256: s.receiptSha256
-    })),
-    recentPayments: data.recentPayments
+    paymentStats: data.paymentStats,
+    recentScansCount: data.recentScansCount,
+    recentReceipts: data.recentReceipts
   });
 }
 
@@ -422,12 +443,11 @@ $('btnRefreshProof').addEventListener('click', () => loadProofCenter());
 
 $('btnAddWatchlist').addEventListener('click', async () => {
   if (!state.lastReport) return;
-  if (!state.user) await activateDemoSession(false);
+  if (!state.user || !state.sessionToken) await activateDemoSession(false);
   const res = await fetch('/api/watchlist', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
-      owner: state.user.username,
       url: state.lastReport.normalizedUrl,
       label: state.lastReport.hostname
     })
@@ -444,12 +464,11 @@ $('btnPrefillReport').addEventListener('click', () => {
 
 $('watchlistForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!state.user) await activateDemoSession(false);
+  if (!state.user || !state.sessionToken) await activateDemoSession(false);
   const res = await fetch('/api/watchlist', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
-      owner: state.user.username,
       url: $('wlUrl').value.trim(),
       label: $('wlLabel').value.trim()
     })
@@ -466,13 +485,11 @@ $('watchlistForm').addEventListener('submit', async (e) => {
 
 $('reportForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!state.user) await activateDemoSession(false);
+  if (!state.user || !state.sessionToken) await activateDemoSession(false);
   const res = await fetch('/api/reports', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
-      username: state.user.username,
-      demoSession: state.user.mode === 'demo_simulated',
       url: $('repUrl').value.trim(),
       channel: $('repChannel').value,
       evidenceNote: $('repNote').value.trim()
