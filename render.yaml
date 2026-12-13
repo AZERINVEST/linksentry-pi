@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: linksentry-pi
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PI_SANDBOX
+        value: "true"
+      - key: PI_API_KEY
+        sync: false
+      - key: PI_VALIDATION_KEY
+        sync: false

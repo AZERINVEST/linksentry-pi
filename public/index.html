@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinkSentry — Deterministic Anti-Phishing Guard for Pioneers</title>
+  <meta name="description" content="Inspect suspicious links before opening them. Official Pi Safety Center domain verification, homoglyph & lookalike detection, SSRF-safe inspection, and Watchlist monitoring." />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">🛡️</div>
+        <div>
+          <div class="brand-name">LinkSentry <span class="badge badge-cyan">PRE-FLIGHT GUARD</span></div>
+          <div class="brand-sub">Deterministic URL &amp; Phishing Inspector for the Pi Ecosystem</div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span id="networkPill" class="pill pill-muted">Checking network…</span>
+        <button id="btnDemoMode" class="btn btn-ghost" title="Activate 1-click Demo Session">⚡ #DEMO</button>
+        <button id="btnPiAuth" class="btn btn-primary">Connect Pi Account</button>
+      </div>
+    </header>
+
+    <!-- Safety Reminder Strip -->
+    <div class="safety-strip">
+      <strong>Safety Rule:</strong> Only <code>wallet.pinet.com</code> inside official Pi Browser is authorized for your 24-word Wallet Passphrase. LinkSentry <strong>never</strong> asks for your passphrase.
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="scanner">🔍 Scanner</button>
+      <button class="tab" data-tab="bulk">📦 Bulk Scan <span class="tab-tag">PRO · 1 π</span></button>
+      <button class="tab" data-tab="watchlist">👁️ Watchlist</button>
+      <button class="tab" data-tab="community">🚨 Community Evidence</button>
+      <button class="tab" data-tab="proof">🔐 Proof Center</button>
+      <button class="tab" data-tab="privacy">📄 Privacy</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-grid">
+      <!-- TAB 1: SINGLE URL SCANNER -->
+      <section id="panel-scanner" class="panel active">
+        <div class="card hero-card">
+          <h1>Inspect Any Link Before You Open It</h1>
+          <p class="muted">
+            Paste a link from Telegram, X, Discord, or WhatsApp. LinkSentry checks it against official Pi Safety Center domains, Punycode/homoglyph lookalikes, subdomain spoofing, redirect chains, and passphrase-stealing HTML forms — with zero JavaScript execution.
+          </p>
+
+          <form id="scanForm" class="scan-form">
+            <input
+              id="urlInput"
+              type="text"
+              placeholder="https://wallet-pinet.xyz/unlock-passphrase"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+            <label class="toggle-inline" title="Perform SSRF-safe live HTTP redirect & static HTML form check">
+              <input id="liveProbeToggle" type="checkbox" checked />
+              <span>Live Probe</span>
+            </label>
+            <button id="btnScan" type="submit" class="btn btn-cyan">Inspect URL</button>
+          </form>
+
+          <div class="presets">
+            <span class="preset-lbl">1-Click Test Cases:</span>
+            <button class="chip chip-green" data-preset="https://wallet.pinet.com">✓ Official Pi Wallet</button>
+            <button class="chip chip-red" data-preset="https://wallet-pinet.xyz/unlock-passphrase">⚠ Lookalike Phishing</button>
+            <button class="chip chip-red" data-preset="https://minepi.com.kyc-verify.top/claim">⚠ Subdomain Spoof</button>
+            <button class="chip chip-amber" data-preset="https://wallet.pinet.com@xn--pnet-43a.xyz/seed">⚠ Punycode + @ Spoof</button>
+            <button class="chip chip-violet" data-preset="http://169.254.169.254/latest/meta-data/">🛡 SSRF Metadata Block</button>
+          </div>
+        </div>
+
+        <!-- Result Banner + Details -->
+        <div id="scanResultWrap" class="hidden">
+          <div id="verdictBanner" class="verdict-banner">
+            <div class="verdict-left">
+              <div id="verdictBadge" class="verdict-badge">VERDICT</div>
+              <h2 id="verdictHost">hostname</h2>
+              <p id="verdictRec" class="verdict-rec"></p>
+            </div>
+            <div class="verdict-right">
+              <div class="score-ring">
+                <div class="score-num" id="verdictScore">0</div>
+                <div class="score-cap">RISK / 100</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h3>Deterministic Signal Breakdown</h3>
+                <div class="inline-actions">
+                  <button id="btnAddWatchlist" class="btn btn-sm btn-ghost">+ Add to Watchlist</button>
+                  <button id="btnPrefillReport" class="btn btn-sm btn-ghost">🚨 Report Evidence</button>
+                </div>
+              </div>
+              <div id="findingsList" class="findings-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3>Verifiable Telemetry &amp; SHA-256 Receipt</h3>
+                <span id="receiptBadge" class="badge badge-muted">SHA-256</span>
+              </div>
+              <pre id="jsonOutput" class="json-code"></pre>
+              <p class="disclaimer-box" id="disclaimerText"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: BULK SCAN (PI PAYMENTS) -->
+      <section id="panel-bulk" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Bulk URL Inspector <span class="badge badge-gold">PI PAYMENTS UTILITY</span></h2>
+              <p class="muted">Single URL protection is always free. Unlock Pro Pass (<strong>1.0 Pi</strong>) to batch-inspect up to 15 links at once and monitor unlimited Watchlist domains.</p>
+            </div>
+            <button id="btnUnlockPro" class="btn btn-gold">Unlock Pro Pass (1.0 π)</button>
+          </div>
+
+          <textarea
+            id="bulkInput"
+            rows="6"
+            class="bulk-area"
+            placeholder="Paste one URL per line (up to 15 URLs)..."
+          >https://wallet.pinet.com
+https://developers.minepi.com
+https://wallet-pinet.xyz/unlock-passphrase
+https://minepi.com.kyc-verify.top/claim
+http://127.0.0.1:8080/admin</textarea>
+
+          <div class="row-between">
+            <span id="proStatusText" class="muted">Free tier: up to 3 URLs per batch. Sign in &amp; unlock Pro Pass for 15 URLs.</span>
+            <button id="btnRunBulk" class="btn btn-cyan">Run Bulk Inspection</button>
+          </div>
+
+          <div id="bulkResults" class="bulk-results"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PERSONAL WATCHLIST -->
+      <section id="panel-watchlist" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Personal Domain Watchlist</h2>
+              <p class="muted">Track Pi ecosystem links over time and detect sudden risk score or redirect drift.</p>
+            </div>
+          </div>
+          <form id="watchlistForm" class="scan-form">
+            <input id="wlUrl" type="text" placeholder="https://developers.minepi.com" required />
+            <input id="wlLabel" type="text" placeholder="Label (e.g. Pi Dev Portal)" />
+            <button type="submit" class="btn btn-cyan">Save Domain</button>
+          </form>
+          <div id="watchlistContainer" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: COMMUNITY EVIDENCE -->
+      <section id="panel-community" class="panel">
+        <div class="two-col">
+          <div class="card">
+            <h2>Submit Phishing Evidence</h2>
+            <p class="muted">Authenticated Pioneers submit concrete evidence (not blind votes). Every report is paired with a deterministic LinkSentry scan receipt.</p>
+            <form id="reportForm" class="stack-form">
+              <label>
+                Suspicious URL
+                <input id="repUrl" type="text" placeholder="https://wallet-pinet.xyz/claim" required />
+              </label>
+              <label>
+                Where was it seen?
+                <select id="repChannel">
+                  <option value="Telegram">Telegram</option>
+                  <option value="X / Twitter">X / Twitter</option>
+                  <option value="Discord">Discord</option>
+                  <option value="WhatsApp">WhatsApp</option>
+                  <option value="Email">Email</option>
+                  <option value="Other">Other</option>
+                </select>
+              </label>
+              <label>
+                Concrete Evidence Note (min 12 chars)
+                <textarea id="repNote" rows="3" placeholder="e.g. DM promising 314 Pi airdrop and asking for 24-word wallet passphrase." required></textarea>
+              </label>
+              <button type="submit" class="btn btn-primary">Submit Verified Report</button>
+              <div id="repStatus" class="status-line"></div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2>Recent Community Evidence Feed</h2>
+            <div id="reportsList" class="list-stack"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: PROOF CENTER (/proof) -->
+      <section id="panel-proof" class="panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>LinkSentry Proof Center</h2>
+              <p class="muted">Transparent disclosure of live vs demo mode, official Pi Safety Center registry, SSRF defenses, and SHA-256 scan receipts.</p>
+            </div>
+            <button id="btnRefreshProof" class="btn btn-sm btn-ghost">↻ Refresh</button>
+          </div>
+          <div id="proofControls" class="proof-grid"></div>
+          <h3 class="sub-head">Live Telemetry &amp; Recent SHA-256 Receipts</h3>
+          <pre id="proofJson" class="json-code"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 6: PRIVACY POLICY (/privacy) -->
+      <section id="panel-privacy" class="panel">
+        <div class="card prose">
+          <h2>Privacy Policy &amp; Security Disclosure</h2>
+          <p><strong>Effective Date:</strong> December 13, 2026</p>
+          <ul>
+            <li><strong>Zero Passphrase Collection:</strong> LinkSentry never asks for, stores, or transmits your 24-word Pi Wallet Passphrase or private keys.</li>
+            <li><strong>Minimal Data Collection:</strong> Single URL scans require no account. When you sign in with Pi Authentication, we store only your Pi username to associate your Watchlist and evidence reports.</li>
+            <li><strong>No Third-Party Tracking:</strong> No ad trackers, no selling of inspected URLs, and zero execution of third-party JavaScript during live probes.</li>
+            <li><strong>Independent Product Notice:</strong> LinkSentry is an independent utility built for the Pi Next Hackathon and is not an official product of Pi Core Team.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
