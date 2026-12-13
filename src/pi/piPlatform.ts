@@ -41,6 +41,53 @@ export async function verifyPiAccessToken(accessToken: string): Promise<PiUserPr
   };
 }
 
+export interface PiPaymentDTO {
+  identifier: string;
+  user_uid: string;
+  amount: number;
+  memo?: string;
+  metadata?: Record<string, unknown>;
+  status?: {
+    developer_approved?: boolean;
+    transaction_verified?: boolean;
+    developer_completed?: boolean;
+    cancelled?: boolean;
+    user_cancelled?: boolean;
+  };
+}
+
+export async function fetchPiPayment(paymentId: string): Promise<PiPaymentDTO> {
+  const apiKey = process.env.PI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('PI_API_KEY is not configured on server.');
+  }
+  const res = await fetch(`${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Key ${apiKey}`
+    }
+  });
+  if (!res.ok) {
+    throw new Error(`Pi payment lookup failed (${res.status})`);
+  }
+  return (await res.json()) as PiPaymentDTO;
+}
+
+export function assertValidProPayment(payment: PiPaymentDTO, expectedUid: string): void {
+  if (!payment || typeof payment.amount !== 'number' || payment.amount < 1.0) {
+    throw new Error(`Invalid payment amount: expected >= 1.0 Pi, got ${payment?.amount ?? 'none'}.`);
+  }
+  if (payment.user_uid !== expectedUid) {
+    throw new Error('Payment user_uid does not match authenticated principal.');
+  }
+  if (payment.metadata?.sku !== 'bulk_pro_pass') {
+    throw new Error('Invalid payment SKU metadata.');
+  }
+  if (payment.status?.cancelled || payment.status?.user_cancelled) {
+    throw new Error('Payment has been cancelled.');
+  }
+}
+
 export async function approvePiPayment(paymentId: string): Promise<{ ok: boolean; raw: unknown }> {
   const apiKey = process.env.PI_API_KEY?.trim();
   if (!apiKey) {

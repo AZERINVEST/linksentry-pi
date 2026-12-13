@@ -11,6 +11,8 @@ services:
         value: production
       - key: PI_SANDBOX
         value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
       - key: PI_API_KEY
         sync: false
       - key: PI_VALIDATION_KEY

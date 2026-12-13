@@ -25,7 +25,7 @@ LinkSentry solves this with a **deterministic, zero-hallucination security engin
 npm install
 cp .env.example .env
 # Add your PI_API_KEY from developers.minepi.com -> Settings
-npm test       # 7/7 deterministic security & Pi CSP tests
+npm test       # 20/20 deterministic security, SSRF, pinnedFetch & Pi auth tests
 npm start      # http://localhost:4173
 ```
 

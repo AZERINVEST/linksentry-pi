@@ -9,11 +9,8 @@ export function createRateLimiter(options: { windowMs: number; max: number; name
 
   return (req: Request, res: Response, next: NextFunction): void => {
     const now = Date.now();
-    const key =
-      req.principal?.uid ||
-      (typeof req.headers['x-forwarded-for'] === 'string'
-        ? req.headers['x-forwarded-for'].split(',')[0].trim()
-        : req.ip || 'unknown');
+    // Key strictly on verified principal UID or Express req.ip (respects trust proxy; ignores spoofed leftmost XFF)
+    const key = req.principal?.uid || req.ip || 'unknown';
 
     let bucket = buckets.get(key);
     if (!bucket) {

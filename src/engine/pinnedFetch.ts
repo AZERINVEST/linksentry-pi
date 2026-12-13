@@ -11,8 +11,10 @@ export interface PinnedResponse {
 
 /**
  * Performs an HTTP/HTTPS GET pinned to a single pre-validated IP address.
- * Prevents DNS-rebinding TOCTOU because no second DNS lookup is performed.
- * Enforces strict byte cap (exact slice) and socket timeout.
+ * - Supports Node >=20 lookup({ all: true }) AND autoSelectFamily: false (fixes ERR_INVALID_IP_ADDRESS).
+ * - Enforces BOTH socket idle timeout AND hard wall-clock deadline (prevents Slowloris drip-feed).
+ * - Destroys 3xx streams immediately without draining unbounded redirect bodies.
+ * - Slices response body strictly at maxBytes.
  */
 export function pinnedHttpGet(
   targetUrl: URL,
@@ -23,6 +25,21 @@ export function pinnedHttpGet(
     const isHttps = targetUrl.protocol === 'https:';
     const family = net.isIP(pinnedIp) === 6 ? 6 : 4;
     const mod = isHttps ? https : http;
+    let settled = false;
+
+    const finishOk = (val: PinnedResponse) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardDeadline);
+      resolve(val);
+    };
+
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardDeadline);
+      reject(err);
+    };
 
     const req = mod.request(
       {
@@ -35,13 +52,16 @@ export function pinnedHttpGet(
         servername: isHttps && !net.isIP(targetUrl.hostname) ? targetUrl.hostname : undefined,
         headers: {
           Host: targetUrl.host,
-          'User-Agent': 'LinkSentry-PiGuard/1.1 (+https://developers.minepi.com)',
+          'User-Agent': 'LinkSentry-PiGuard/1.2 (+https://developers.minepi.com)',
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
           Connection: 'close'
         },
-        // Custom lookup returns ONLY the already-validated IP (closes DNS TOCTOU)
-        lookup: (_hostname, _opts, cb) => {
-          cb(null, pinnedIp, family);
+        lookup: (_hostname, lookupOpts, cb) => {
+          if (lookupOpts && typeof lookupOpts === 'object' && lookupOpts.all) {
+            cb(null, [{ address: pinnedIp, family }]);
+          } else {
+            cb(null, pinnedIp, family);
+          }
         }
       },
       (res) => {
@@ -51,60 +71,73 @@ export function pinnedHttpGet(
           typeof res.headers['content-type'] === 'string' ? res.headers['content-type'] : '';
 
         if (status >= 300 && status < 400 && location) {
-          res.resume();
-          resolve({ status, location, contentType, bodyText: '' });
+          res.destroy();
+          finishOk({ status, location, contentType, bodyText: '' });
           return;
         }
 
         const chunks: Buffer[] = [];
         let bytesRead = 0;
-        let settled = false;
-
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          resolve({
-            status,
-            location,
-            contentType,
-            bodyText: Buffer.concat(chunks).toString('utf8')
-          });
-        };
 
         res.on('data', (chunk: Buffer) => {
           if (settled) return;
           const remaining = options.maxBytes - bytesRead;
           if (remaining <= 0) {
             res.destroy();
-            finish();
+            finishOk({
+              status,
+              location,
+              contentType,
+              bodyText: Buffer.concat(chunks).toString('utf8')
+            });
             return;
           }
           if (chunk.byteLength > remaining) {
             chunks.push(chunk.subarray(0, remaining));
             bytesRead += remaining;
             res.destroy();
-            finish();
+            finishOk({
+              status,
+              location,
+              contentType,
+              bodyText: Buffer.concat(chunks).toString('utf8')
+            });
           } else {
             chunks.push(chunk);
             bytesRead += chunk.byteLength;
           }
         });
 
-        res.on('end', finish);
-        res.on('close', finish);
-        res.on('error', (err) => {
-          if (!settled) {
-            settled = true;
-            reject(err);
-          }
-        });
+        res.on('end', () =>
+          finishOk({
+            status,
+            location,
+            contentType,
+            bodyText: Buffer.concat(chunks).toString('utf8')
+          })
+        );
+        res.on('close', () =>
+          finishOk({
+            status,
+            location,
+            contentType,
+            bodyText: Buffer.concat(chunks).toString('utf8')
+          })
+        );
+        res.on('error', (err) => finishErr(err));
       }
     );
+
+    // Hard wall-clock deadline (defeats Slowloris drip-feed)
+    const hardDeadline = setTimeout(() => {
+      req.destroy(new Error('timeout_deadline'));
+      finishErr(new Error('timeout_deadline'));
+    }, options.timeoutMs);
 
     req.on('timeout', () => {
       req.destroy(new Error('timeout'));
     });
-    req.on('error', reject);
+    req.on('error', (err) => finishErr(err));
     req.end();
   });
 }

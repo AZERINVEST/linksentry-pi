@@ -313,23 +313,29 @@ export async function analyzeUrl(
       }
     }
 
-    // 7b. Levenshtein typosquatting against official Pi domains
+    // 7b. Levenshtein typosquatting & exact confusable match (e.g. rninepi.com -> minepi.com => dist 0!)
     let typoDetected = false;
     for (const target of BRAND_TARGETS) {
       const distRaw = levenshtein(baseDomain, target);
       const distNorm = levenshtein(normalizedBase, target);
       const distFull = levenshtein(normalizedHost, target);
       const minDist = Math.min(distRaw, distNorm, distFull);
-      if (minDist > 0 && minDist <= 2) {
+      if (minDist >= 0 && minDist <= 2) {
         findings.push({
-          id: 'typosquat_lookalike',
+          id: minDist === 0 ? 'exact_confusable_clone' : 'typosquat_lookalike',
           severity: 'critical',
           category: 'domain',
-          title: `Lookalike Typosquat of "${target}"`,
-          detail: `"${asciiHost}" is only ${minDist} edit(s) away from official domain "${target}" (after homoglyph normalization).`,
-          scoreDelta: 50
+          title:
+            minDist === 0
+              ? `Exact Homoglyph/Confusable Clone of "${target}"`
+              : `Lookalike Typosquat of "${target}"`,
+          detail:
+            minDist === 0
+              ? `"${asciiHost}" normalizes directly to official domain "${target}" via confusable characters (e.g., rn→m, 1→l, 0→o).`
+              : `"${asciiHost}" is only ${minDist} edit(s) away from official domain "${target}" (after homoglyph normalization).`,
+          scoreDelta: minDist === 0 ? 70 : 50
         });
-        score += 50;
+        score += minDist === 0 ? 70 : 50;
         typoDetected = true;
         break;
       }

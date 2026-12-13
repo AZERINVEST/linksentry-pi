@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import http from 'node:http';
 import { analyzeUrl } from '../src/engine/urlAnalyzer.js';
 import { isPrivateOrReservedIp } from '../src/engine/ssrfGuard.js';
+import { pinnedHttpGet } from '../src/engine/pinnedFetch.js';
+import { assertValidProPayment } from '../src/pi/piPlatform.js';
 import { createApp } from '../src/server.js';
 import { issueSessionToken } from '../src/auth/session.js';
 import type { AddressInfo } from 'node:net';
@@ -288,6 +291,125 @@ describe('LinkSentry Auth, Access Control, Payments & Hardening (Audit Regressio
           const res = await fetch(`${base}/api/scan/bulk`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ urls: ['https://wallet.pinet.com'] })
+          });
+          if (res.status === 429) {
+            saw429 = true;
+            break;
+          }
+        }
+        expect(saw429).toBe(true);
+      },
+      { disableRateLimit: false }
+    );
+  });
+
+  it('16. pinnedHttpGet succeeds on Node >=20 (opts.all) and terminates Slowloris drip-feed by hard deadline', async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/slow') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.write('<html>');
+        const iv = setInterval(() => {
+          if (!res.destroyed) res.write('a');
+        }, 80);
+        res.on('close', () => clearInterval(iv));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><title>Pi Wallet Unlock</title><textarea name="passphrase"></textarea></html>');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const ok = await pinnedHttpGet(new URL(`http://test.example:${port}/`), '127.0.0.1', {
+        timeoutMs: 2000,
+        maxBytes: 1024
+      });
+      expect(ok.status).toBe(200);
+      expect(ok.bodyText).toContain('passphrase');
+
+      await expect(
+        pinnedHttpGet(new URL(`http://test.example:${port}/slow`), '127.0.0.1', {
+          timeoutMs: 250,
+          maxBytes: 1024
+        })
+      ).rejects.toThrow(/timeout/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('17. Catches exact confusable clone rninepi.com (dist 0 after rn->m) as CRITICAL_PHISHING', async () => {
+    const report = await analyzeUrl('https://rninepi.com', { liveProbe: false });
+    expect(report.verdict).toBe('CRITICAL_PHISHING');
+    expect(report.findings.some((f) => f.id === 'exact_confusable_clone')).toBe(true);
+  });
+
+  it('18. Blocks NAT64 (64:ff9b::a9fe:a9fe) and 6to4 (2002:7f00:1::) IPv6 SSRF encodings', () => {
+    expect(isPrivateOrReservedIp('64:ff9b::a9fe:a9fe')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:7f00:1::')).toBe(true);
+    expect(isPrivateOrReservedIp('2001:0:4136:e378::1')).toBe(true);
+  });
+
+  it('19. Rejects underpaid (0.0001 Pi), wrong-SKU, or wrong-UID Pi payments', () => {
+    expect(() =>
+      assertValidProPayment(
+        { identifier: 'p1', user_uid: 'uid-a', amount: 0.0001, metadata: { sku: 'bulk_pro_pass' } },
+        'uid-a'
+      )
+    ).toThrow(/Invalid payment amount/);
+
+    expect(() =>
+      assertValidProPayment(
+        { identifier: 'p2', user_uid: 'uid-b', amount: 1.0, metadata: { sku: 'bulk_pro_pass' } },
+        'uid-a'
+      )
+    ).toThrow(/does not match/);
+
+    expect(() =>
+      assertValidProPayment(
+        { identifier: 'p3', user_uid: 'uid-a', amount: 1.0, metadata: { sku: 'other_sku' } },
+        'uid-a'
+      )
+    ).toThrow(/SKU/);
+
+    expect(() =>
+      assertValidProPayment(
+        { identifier: 'p4', user_uid: 'uid-a', amount: 1.0, metadata: { sku: 'bulk_pro_pass' } },
+        'uid-a'
+      )
+    ).not.toThrow();
+  });
+
+  it('20. Rate limiter ignores spoofed leftmost X-Forwarded-For and isolates demo UIDs', async () => {
+    await withServer(
+      async (base) => {
+        // Two demo sessions receive distinct UIDs
+        const d1 = (await (
+          await fetch(`${base}/api/pi/auth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'demo' })
+          })
+        ).json()) as { uid: string };
+        const d2 = (await (
+          await fetch(`${base}/api/pi/auth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'demo' })
+          })
+        ).json()) as { uid: string };
+        expect(d1.uid).not.toBe(d2.uid);
+
+        // Spoofing X-Forwarded-For with a chain still hits 429 on req.ip
+        let saw429 = false;
+        for (let i = 0; i < 9; i++) {
+          const res = await fetch(`${base}/api/scan/bulk`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Forwarded-For': `10.8.8.${i}, 127.0.0.1`
+            },
             body: JSON.stringify({ urls: ['https://wallet.pinet.com'] })
           });
           if (res.status === 429) {

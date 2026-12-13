@@ -76,6 +76,7 @@ export class LinkSentryStore {
         watchlist?: WatchlistItem[];
         reports?: CommunityReport[];
         payments?: PaymentRecord[];
+        usedTxids?: string[];
         proUids?: string[];
       };
       if (Array.isArray(raw.scans)) this.scans = raw.scans;
@@ -86,6 +87,9 @@ export class LinkSentryStore {
           this.payments.set(p.paymentId, p);
           if (p.txid) this.usedTxids.add(p.txid);
         });
+      }
+      if (Array.isArray(raw.usedTxids)) {
+        raw.usedTxids.forEach((t) => this.usedTxids.add(t));
       }
       if (Array.isArray(raw.proUids)) {
         raw.proUids.forEach((u) => this.proUids.add(u));
@@ -109,9 +113,10 @@ export class LinkSentryStore {
         JSON.stringify(
           {
             scans: this.scans.slice(0, 50),
-            watchlist: this.watchlist.slice(0, 200),
+            watchlist: this.watchlist,
             reports: this.reports.slice(0, 100),
-            payments: Array.from(this.payments.values()).slice(-200),
+            payments: Array.from(this.payments.values()),
+            usedTxids: Array.from(this.usedTxids),
             proUids: Array.from(this.proUids)
           },
           null,

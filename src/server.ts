@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,9 @@ import { OFFICIAL_PI_DOMAINS } from './registry/piOfficialRegistry.js';
 import { LinkSentryStore, type CommunityReport } from './store/memoryStore.js';
 import {
   approvePiPayment,
+  assertValidProPayment,
   completePiPayment,
+  fetchPiPayment,
   getPiConfig,
   verifyPiAccessToken
 } from './pi/piPlatform.js';
@@ -83,7 +86,7 @@ export function createApp(options: CreateAppOptions = {}) {
     res.json({
       status: 'ok',
       app: 'LinkSentry',
-      version: '1.1.0',
+      version: '1.2.0',
       pi: getPiConfig(),
       demoPaymentsAllowed: isDemoPaymentsAllowed(),
       persistenceHealthy: store.persistenceHealthy,
@@ -149,14 +152,23 @@ export function createApp(options: CreateAppOptions = {}) {
         return;
       }
 
-      // Bounded concurrency (3 at a time) instead of unbounded fan-out
+      // Bounded concurrency (3 at a time) and respects global liveProbe cap
+      if (liveProbe && activeLiveProbes >= MAX_CONCURRENT_LIVE_PROBES) {
+        res.status(503).json({ error: 'Live probe capacity busy. Retry shortly or disable Live Probe.' });
+        return;
+      }
       const results = [];
       for (let i = 0; i < cleaned.length; i += 3) {
         const slice = cleaned.slice(i, i + 3);
-        const batch = await Promise.all(
-          slice.map((u: string) => analyzeUrl(u, { liveProbe, resolveDns: liveProbe }))
-        );
-        results.push(...batch);
+        if (liveProbe) activeLiveProbes += slice.length;
+        try {
+          const batch = await Promise.all(
+            slice.map((u: string) => analyzeUrl(u, { liveProbe, resolveDns: liveProbe }))
+          );
+          results.push(...batch);
+        } finally {
+          if (liveProbe) activeLiveProbes = Math.max(0, activeLiveProbes - slice.length);
+        }
       }
       results.forEach((r) => store.recordScan(r));
       res.json({ count: results.length, isPro, results });
@@ -171,7 +183,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.post('/api/pi/auth', writeLimiter, async (req, res) => {
     const mode = req.body?.mode;
     if (mode === 'demo') {
-      const uid = 'demo-uid-linksentry';
+      // Unique isolated UID per demo session so demo visitors cannot see each other's watchlists
+      const uid = `demo-uid-${crypto.randomBytes(6).toString('hex')}`;
       const username = 'pioneer_demo';
       const sessionToken = issueSessionToken({ uid, username, mode: 'demo_simulated' });
       res.json({
@@ -227,6 +240,10 @@ export function createApp(options: CreateAppOptions = {}) {
       res.status(409).json({ error: 'Payment ID already completed (replay rejected).' });
       return;
     }
+    if (existing && existing.uid !== principal.uid) {
+      res.status(403).json({ error: 'Payment ID belongs to a different authenticated principal.' });
+      return;
+    }
 
     if (demo) {
       if (!isDemoPaymentsAllowed() || principal.mode !== 'demo_simulated') {
@@ -254,21 +271,23 @@ export function createApp(options: CreateAppOptions = {}) {
     }
 
     try {
+      const piPayment = await fetchPiPayment(paymentId);
+      assertValidProPayment(piPayment, principal.uid);
       const result = await approvePiPayment(paymentId);
       store.recordPayment({
         paymentId,
         uid: principal.uid,
         sku: 'bulk_pro_pass',
-        amountPi: 1.0,
+        amountPi: piPayment.amount,
         status: 'approved',
         mode: 'pi_live',
         updatedAt: new Date().toISOString()
       });
       res.json({ approved: true, paymentId, mode: 'pi_live', result });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Pi payment approval failed.'
-      });
+      const msg = err instanceof Error ? err.message : 'Pi payment approval failed.';
+      const status = msg.startsWith('Invalid payment') || msg.includes('does not match') ? 400 : 502;
+      res.status(status).json({ error: msg });
     }
   });
 
@@ -325,12 +344,14 @@ export function createApp(options: CreateAppOptions = {}) {
     }
 
     try {
+      const piPayment = await fetchPiPayment(paymentId);
+      assertValidProPayment(piPayment, principal.uid);
       const result = await completePiPayment(paymentId, txid);
       store.recordPayment({
         paymentId,
         uid: principal.uid,
         sku: 'bulk_pro_pass',
-        amountPi: 1.0,
+        amountPi: piPayment.amount,
         status: 'completed',
         txid,
         mode: 'pi_live',
@@ -338,9 +359,9 @@ export function createApp(options: CreateAppOptions = {}) {
       });
       res.json({ completed: true, isPro: true, paymentId, mode: 'pi_live', result });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Pi payment completion failed.'
-      });
+      const msg = err instanceof Error ? err.message : 'Pi payment completion failed.';
+      const status = msg.startsWith('Invalid payment') || msg.includes('does not match') ? 400 : 502;
+      res.status(status).json({ error: msg });
     }
   });
 
@@ -445,7 +466,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.get('/api/proof', (_req, res) => {
     res.json({
       app: 'LinkSentry',
-      version: '1.1.0',
+      version: '1.2.0',
       pi: getPiConfig(),
       demoPaymentsAllowed: isDemoPaymentsAllowed(),
       persistenceHealthy: store.persistenceHealthy,

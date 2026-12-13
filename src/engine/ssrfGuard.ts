@@ -44,6 +44,11 @@ export function isPrivateOrReservedIpv6(ip: string): boolean {
   if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA fc00::/7
   if (/^fe[89ab]/.test(normalized)) return true; // Link-local fe80::/10
   if (normalized.startsWith('ff')) return true; // Multicast
+  if (normalized.startsWith('64:ff9b:')) return true; // NAT64 well-known & local prefix (64:ff9b::/96, 64:ff9b:1::/48)
+  if (normalized.startsWith('2002:')) return true; // 6to4 embedded IPv4 (2002::/16)
+  if (normalized.startsWith('2001:0:') || normalized.startsWith('2001:0000:')) return true; // Teredo
+  if (normalized.startsWith('2001:db8:')) return true; // Documentation
+  if (normalized.startsWith('100::')) return true; // Discard-Only RFC 6666
   // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
   if (normalized.startsWith('::ffff:')) {
     const rest = normalized.slice(7);
