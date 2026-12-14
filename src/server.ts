@@ -46,8 +46,8 @@ export function createApp(options: CreateAppOptions = {}) {
   const app = express();
   const store = options.store ?? new LinkSentryStore();
 
-  // Behind Cloudflare + Render edge (2 proxy hops on Render; 1 hop locally)
-  app.set('trust proxy', process.env.RENDER === 'true' ? 2 : 1);
+  // Behind Cloudflare -> Render Edge -> Render LB (3 proxy hops on Render; 1 hop locally)
+  app.set('trust proxy', process.env.RENDER === 'true' ? 3 : 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
 
