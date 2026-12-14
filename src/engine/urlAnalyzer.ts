@@ -429,16 +429,35 @@ export async function analyzeUrl(
           break;
         }
 
-        const pinnedIp = hopSsrf.resolvedIps[0];
-        if (!pinnedIp) {
+        if (hopSsrf.resolvedIps.length === 0) {
           liveProbeStatus = 'dns_nxdomain';
           break;
         }
 
-        const res = await pinnedHttpGet(hopParsed, pinnedIp, {
-          timeoutMs,
-          maxBytes: 128 * 1024
+        // Prefer IPv4 addresses first (avoids IPv6 egress failures on IPv4-primary hosts like Render)
+        // and fall back across up to 3 safe resolved IPs if the first edge IP is unreachable.
+        const orderedIps = [...hopSsrf.resolvedIps].sort((a, b) => {
+          const aV4 = a.includes(':') ? 1 : 0;
+          const bV4 = b.includes(':') ? 1 : 0;
+          return aV4 - bV4;
         });
+
+        let res: Awaited<ReturnType<typeof pinnedHttpGet>> | null = null;
+        let lastErr: unknown = null;
+        for (const candidateIp of orderedIps.slice(0, 3)) {
+          try {
+            res = await pinnedHttpGet(hopParsed, candidateIp, {
+              timeoutMs,
+              maxBytes: 128 * 1024
+            });
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (!res) {
+          throw lastErr ?? new Error('All resolved IPs unreachable');
+        }
 
         if (res.status >= 300 && res.status < 400 && res.location) {
           const nextLocation = new URL(res.location, currentUrl).href;

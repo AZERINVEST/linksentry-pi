@@ -3,8 +3,8 @@
   --surface: #0b1224;
   --surface-2: #111b33;
   --border: rgba(148, 163, 184, 0.16);
-  --text: #e2e8f0;
-  --muted: #94a3b8;
+  --text: #eef2f7;
+  --muted: #b8c7dc;
   --cyan: #00e5c3;
   --gold: #ffb800;
   --violet: #a855f7;
@@ -197,7 +197,7 @@ body {
 .btn:active { transform: scale(0.98); }
 .btn-sm { padding: 6px 10px; font-size: 0.78rem; }
 .btn-cyan { background: var(--cyan); color: #041016; }
-.btn-primary { background: var(--violet); color: #fff; }
+.btn-primary { background: #7c3aed; color: #ffffff; }
 .btn-gold { background: var(--gold); color: #161003; }
 .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); }
 

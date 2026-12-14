@@ -422,4 +422,97 @@ describe('LinkSentry Auth, Access Control, Payments & Hardening (Audit Regressio
       { disableRateLimit: false }
     );
   });
+
+  it('21. Watchlist recheck enforces global live-probe semaphore (returns 503 when cap is 0)', async () => {
+    const app = createApp({ disableRateLimit: true, maxConcurrentLiveProbes: 0 });
+    const server = app.listen(0);
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const token = issueSessionToken({ uid: 'uid-sem', username: 'sem_tester', mode: 'pi_live' });
+      const addRes = await fetch(`${base}/api/watchlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url: 'https://wallet.pinet.com', label: 'Sem Test' })
+      });
+      const { item } = (await addRes.json()) as { item: { id: string } };
+
+      const recheck = await fetch(`${base}/api/watchlist/${item.id}/recheck`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      expect(recheck.status).toBe(503);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('22. Render CF-Connecting-IP rate limiter blocks 25x spoofed X-Forwarded-For with HTTP 429', async () => {
+    const prevRender = process.env.RENDER;
+    process.env.RENDER = 'true';
+    try {
+      await withServer(
+        async (base) => {
+          let saw429 = false;
+          for (let i = 0; i < 25; i++) {
+            const res = await fetch(`${base}/api/scan`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'CF-Connecting-IP': '198.51.100.77',
+                'X-Forwarded-For': `10.9.9.${i}`
+              },
+              body: JSON.stringify({ url: 'https://wallet.pinet.com', liveProbe: false })
+            });
+            if (res.status === 429) {
+              saw429 = true;
+              break;
+            }
+          }
+          expect(saw429).toBe(true);
+        },
+        { disableRateLimit: false }
+      );
+    } finally {
+      if (prevRender === undefined) delete process.env.RENDER;
+      else process.env.RENDER = prevRender;
+    }
+  });
+
+  it('23. Production mode serves zero fabricated seed reports and masks public submitter usernames', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const app = createApp({ disableRateLimit: true, store: new (await import('../src/store/memoryStore.js')).LinkSentryStore(null) });
+      const server = app.listen(0);
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        const emptyRes = await fetch(`${base}/api/reports`);
+        const emptyData = (await emptyRes.json()) as { reports: unknown[] };
+        expect(emptyData.reports.length).toBe(0);
+
+        const token = issueSessionToken({ uid: 'uid-real', username: 'secret_pioneer', mode: 'pi_live' });
+        await fetch(`${base}/api/reports`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            url: 'https://wallet-pinet.xyz/claim',
+            channel: 'Telegram',
+            evidenceNote: 'Real phishing DM asking for 24-word passphrase.'
+          })
+        });
+
+        const afterRes = await fetch(`${base}/api/reports`);
+        const afterData = (await afterRes.json()) as { reports: Array<{ submittedBy: string }> };
+        expect(afterData.reports.length).toBe(1);
+        expect(afterData.reports[0].submittedBy).toBe('se***r');
+        expect(afterData.reports[0].submittedBy).not.toContain('secret_pioneer');
+      } finally {
+        server.close();
+      }
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
+  });
 });

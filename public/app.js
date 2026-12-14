@@ -51,7 +51,9 @@ function highlightJson(obj) {
 
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t) => {
-    t.classList.toggle('active', t.dataset.tab === name);
+    const isActive = t.dataset.tab === name;
+    t.classList.toggle('active', isActive);
+    t.setAttribute('aria-selected', String(isActive));
   });
   document.querySelectorAll('.panel').forEach((p) => {
     p.classList.toggle('active', p.id === `panel-${name}`);

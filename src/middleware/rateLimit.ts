@@ -4,13 +4,32 @@ interface Bucket {
   timestamps: number[];
 }
 
+function extractSingleHeader(val: string | string[] | undefined): string {
+  if (typeof val === 'string') return val.split(',')[0].trim();
+  if (Array.isArray(val) && val.length > 0) return String(val[0]).split(',')[0].trim();
+  return '';
+}
+
+function resolveClientKey(req: Request): string {
+  if (req.principal?.uid) return `uid:${req.principal.uid}`;
+  // On Render (behind Cloudflare + Render edge), Cloudflare overwrites cf-connecting-ip / true-client-ip
+  // with the real TCP client IP so external callers cannot spoof it via X-Forwarded-For, and it avoids
+  // rotating Cloudflare edge proxy IPs that occur under single-hop trust proxy.
+  if (process.env.RENDER === 'true') {
+    const cfIp = extractSingleHeader(req.headers['cf-connecting-ip']);
+    const trueClientIp = extractSingleHeader(req.headers['true-client-ip']);
+    if (cfIp) return `cf:${cfIp}`;
+    if (trueClientIp) return `tci:${trueClientIp}`;
+  }
+  return `ip:${req.ip || req.socket?.remoteAddress || 'unknown'}`;
+}
+
 export function createRateLimiter(options: { windowMs: number; max: number; name: string }) {
   const buckets = new Map<string, Bucket>();
 
   return (req: Request, res: Response, next: NextFunction): void => {
     const now = Date.now();
-    // Key strictly on verified principal UID or Express req.ip (respects trust proxy; ignores spoofed leftmost XFF)
-    const key = req.principal?.uid || req.ip || 'unknown';
+    const key = resolveClientKey(req);
 
     let bucket = buckets.get(key);
     if (!bucket) {

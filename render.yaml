@@ -17,3 +17,5 @@ services:
         sync: false
       - key: PI_VALIDATION_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false

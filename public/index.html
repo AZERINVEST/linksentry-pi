@@ -33,19 +33,19 @@
     </div>
 
     <!-- Navigation Tabs -->
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="scanner">🔍 Scanner</button>
-      <button class="tab" data-tab="bulk">📦 Bulk Scan <span class="tab-tag">PRO · 1 π</span></button>
-      <button class="tab" data-tab="watchlist">👁️ Watchlist</button>
-      <button class="tab" data-tab="community">🚨 Community Evidence</button>
-      <button class="tab" data-tab="proof">🔐 Proof Center</button>
-      <button class="tab" data-tab="privacy">📄 Privacy</button>
+    <nav class="tabs" role="tablist" aria-label="LinkSentry sections">
+      <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-scanner" data-tab="scanner">🔍 Scanner</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-bulk" data-tab="bulk">📦 Bulk Scan <span class="tab-tag">PRO · 1 π</span></button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-watchlist" data-tab="watchlist">👁️ Watchlist</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-community" data-tab="community">🚨 Community Evidence</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-proof" data-tab="proof">🔐 Proof Center</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-privacy" data-tab="privacy">📄 Privacy</button>
     </nav>
 
     <!-- Main Content -->
     <main class="main-grid">
       <!-- TAB 1: SINGLE URL SCANNER -->
-      <section id="panel-scanner" class="panel active">
+      <section id="panel-scanner" class="panel active" role="tabpanel">
         <div class="card hero-card">
           <h1>Inspect Any Link Before You Open It</h1>
           <p class="muted">
@@ -119,7 +119,7 @@
       </section>
 
       <!-- TAB 2: BULK SCAN (PI PAYMENTS) -->
-      <section id="panel-bulk" class="panel">
+      <section id="panel-bulk" class="panel" role="tabpanel">
         <div class="card">
           <div class="card-head">
             <div>
@@ -150,7 +150,7 @@ http://127.0.0.1:8080/admin</textarea>
       </section>
 
       <!-- TAB 3: PERSONAL WATCHLIST -->
-      <section id="panel-watchlist" class="panel">
+      <section id="panel-watchlist" class="panel" role="tabpanel">
         <div class="card">
           <div class="card-head">
             <div>
@@ -168,7 +168,7 @@ http://127.0.0.1:8080/admin</textarea>
       </section>
 
       <!-- TAB 4: COMMUNITY EVIDENCE -->
-      <section id="panel-community" class="panel">
+      <section id="panel-community" class="panel" role="tabpanel">
         <div class="two-col">
           <div class="card">
             <h2>Submit Phishing Evidence</h2>
@@ -206,7 +206,7 @@ http://127.0.0.1:8080/admin</textarea>
       </section>
 
       <!-- TAB 5: PROOF CENTER (/proof) -->
-      <section id="panel-proof" class="panel">
+      <section id="panel-proof" class="panel" role="tabpanel">
         <div class="card">
           <div class="card-head">
             <div>
@@ -222,14 +222,14 @@ http://127.0.0.1:8080/admin</textarea>
       </section>
 
       <!-- TAB 6: PRIVACY POLICY (/privacy) -->
-      <section id="panel-privacy" class="panel">
+      <section id="panel-privacy" class="panel" role="tabpanel">
         <div class="card prose">
           <h2>Privacy Policy &amp; Security Disclosure</h2>
-          <p><strong>Effective Date:</strong> December 13, 2026</p>
+          <p><strong>Effective Date:</strong> December 14, 2026</p>
           <ul>
             <li><strong>Zero Passphrase Collection:</strong> LinkSentry never asks for, stores, or transmits your 24-word Pi Wallet Passphrase or private keys.</li>
-            <li><strong>Minimal Data Collection:</strong> Single URL scans require no account. When you sign in with Pi Authentication, we store only your Pi username to associate your Watchlist and evidence reports.</li>
-            <li><strong>No Third-Party Tracking:</strong> No ad trackers, no selling of inspected URLs, and zero execution of third-party JavaScript during live probes.</li>
+            <li><strong>Minimal Data Collection &amp; Masked Public Evidence:</strong> Single URL scans require no account. When you sign in with Pi Authentication, we store only your Pi UID and username to associate your private Watchlist and Pro Pass. Submitted Community Evidence reports display only a masked handle (e.g. <code>pi***r</code>) and never expose your Pi UID or payment IDs.</li>
+            <li><strong>No Third-Party Tracking:</strong> No ad trackers, no selling of inspected URLs, and zero execution of third-party JavaScript during live probes. The official Pi Platform SDK (<code>sdk.minepi.com/pi-sdk.js</code>) is loaded unversioned per Pi Core Team platform requirements.</li>
             <li><strong>Independent Product Notice:</strong> LinkSentry is an independent utility built for the Pi Next Hackathon and is not an official product of Pi Core Team.</li>
           </ul>
         </div>

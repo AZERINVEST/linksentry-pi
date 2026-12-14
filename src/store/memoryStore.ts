@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import pg from 'pg';
 import type { ScanReport } from '../engine/urlAnalyzer.js';
 
 export interface WatchlistItem {
@@ -24,6 +25,7 @@ export interface CommunityReport {
   submittedByUid: string;
   submittedBy: string;
   demoSession: boolean;
+  sampleData?: boolean;
   submittedAt: string;
   url: string;
   hostname: string;
@@ -53,7 +55,10 @@ export class LinkSentryStore {
   private usedTxids: Set<string> = new Set();
   private proUids: Set<string> = new Set();
   private persistPath: string | null;
+  private pgPool: pg.Pool | null = null;
+  private pgSyncQueue: Promise<void> = Promise.resolve();
   public persistenceHealthy = true;
+  public storageBackend: 'postgres' | 'local_json_ephemeral' | 'memory_test' = 'memory_test';
 
   constructor(persistPath?: string | null) {
     this.persistPath =
@@ -62,40 +67,105 @@ export class LinkSentryStore {
           ? null
           : path.resolve(process.cwd(), 'data', 'linksentry-store.json')
         : persistPath;
-    if (!this.loadFromDisk()) {
+    this.storageBackend = this.persistPath ? 'local_json_ephemeral' : 'memory_test';
+    const loaded = this.loadFromDisk();
+    if (!loaded && process.env.NODE_ENV !== 'production') {
       this.seedInitialEvidence();
       this.saveToDisk();
     }
   }
 
+  async initPersistence(): Promise<void> {
+    const dbUrl = process.env.DATABASE_URL?.trim();
+    if (!dbUrl || process.env.NODE_ENV === 'test') return;
+    try {
+      const useSsl = !/localhost|127\.0\.0\.1/.test(dbUrl);
+      this.pgPool = new pg.Pool({
+        connectionString: dbUrl,
+        max: 3,
+        idleTimeoutMillis: 15_000,
+        connectionTimeoutMillis: 8_000,
+        ssl: useSsl ? { rejectUnauthorized: false } : undefined
+      });
+      await this.pgPool.query(`
+        CREATE TABLE IF NOT EXISTS linksentry_state (
+          id TEXT PRIMARY KEY,
+          payload JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      const res = await this.pgPool.query<{ payload: Record<string, unknown> }>(
+        'SELECT payload FROM linksentry_state WHERE id = $1',
+        ['main']
+      );
+      if (res.rows[0]?.payload) {
+        this.hydrateFromSnapshot(res.rows[0].payload);
+      } else {
+        await this.flushToPostgres();
+      }
+      this.storageBackend = 'postgres';
+      this.persistenceHealthy = true;
+    } catch (err) {
+      console.error('[LinkSentry] Postgres init failed, falling back to local JSON:', err instanceof Error ? err.message : err);
+      this.pgPool = null;
+      this.persistenceHealthy = this.persistPath !== null;
+    }
+  }
+
+  private hydrateFromSnapshot(raw: {
+    scans?: ScanReport[];
+    watchlist?: WatchlistItem[];
+    reports?: CommunityReport[];
+    payments?: PaymentRecord[];
+    usedTxids?: string[];
+    proUids?: string[];
+  }): void {
+    if (Array.isArray(raw.scans)) this.scans = raw.scans;
+    if (Array.isArray(raw.watchlist)) this.watchlist = raw.watchlist;
+    if (Array.isArray(raw.reports)) this.reports = raw.reports;
+    if (Array.isArray(raw.payments)) {
+      raw.payments.forEach((p) => {
+        this.payments.set(p.paymentId, p);
+        if (p.txid) this.usedTxids.add(p.txid);
+      });
+    }
+    if (Array.isArray(raw.usedTxids)) {
+      raw.usedTxids.forEach((t) => this.usedTxids.add(t));
+    }
+    if (Array.isArray(raw.proUids)) {
+      raw.proUids.forEach((u) => this.proUids.add(u));
+    }
+  }
+
+  private serializeSnapshot() {
+    return {
+      scans: this.scans.slice(0, 50),
+      watchlist: this.watchlist,
+      reports: this.reports.slice(0, 100),
+      payments: Array.from(this.payments.values()),
+      usedTxids: Array.from(this.usedTxids),
+      proUids: Array.from(this.proUids)
+    };
+  }
+
+  private async flushToPostgres(): Promise<void> {
+    if (!this.pgPool) return;
+    const payload = JSON.stringify(this.serializeSnapshot());
+    await this.pgPool.query(
+      `INSERT INTO linksentry_state (id, payload, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+      ['main', payload]
+    );
+  }
+
   private loadFromDisk(): boolean {
     if (!this.persistPath || !fs.existsSync(this.persistPath)) return false;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.persistPath, 'utf8')) as {
-        scans?: ScanReport[];
-        watchlist?: WatchlistItem[];
-        reports?: CommunityReport[];
-        payments?: PaymentRecord[];
-        usedTxids?: string[];
-        proUids?: string[];
-      };
-      if (Array.isArray(raw.scans)) this.scans = raw.scans;
-      if (Array.isArray(raw.watchlist)) this.watchlist = raw.watchlist;
-      if (Array.isArray(raw.reports)) this.reports = raw.reports;
-      if (Array.isArray(raw.payments)) {
-        raw.payments.forEach((p) => {
-          this.payments.set(p.paymentId, p);
-          if (p.txid) this.usedTxids.add(p.txid);
-        });
-      }
-      if (Array.isArray(raw.usedTxids)) {
-        raw.usedTxids.forEach((t) => this.usedTxids.add(t));
-      }
-      if (Array.isArray(raw.proUids)) {
-        raw.proUids.forEach((u) => this.proUids.add(u));
-      }
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, 'utf8'));
+      this.hydrateFromSnapshot(raw);
       this.persistenceHealthy = true;
-      return this.reports.length > 0;
+      return true;
     } catch {
       this.persistenceHealthy = false;
       return false;
@@ -103,30 +173,26 @@ export class LinkSentryStore {
   }
 
   private saveToDisk(): void {
+    if (this.pgPool) {
+      this.pgSyncQueue = this.pgSyncQueue
+        .then(() => this.flushToPostgres())
+        .then(() => {
+          this.persistenceHealthy = true;
+        })
+        .catch(() => {
+          this.persistenceHealthy = false;
+        });
+    }
     if (!this.persistPath) return;
     try {
       const dir = path.dirname(this.persistPath);
       fs.mkdirSync(dir, { recursive: true });
       const tmpPath = `${this.persistPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(
-        tmpPath,
-        JSON.stringify(
-          {
-            scans: this.scans.slice(0, 50),
-            watchlist: this.watchlist,
-            reports: this.reports.slice(0, 100),
-            payments: Array.from(this.payments.values()),
-            usedTxids: Array.from(this.usedTxids),
-            proUids: Array.from(this.proUids)
-          },
-          null,
-          2
-        )
-      );
+      fs.writeFileSync(tmpPath, JSON.stringify(this.serializeSnapshot(), null, 2));
       fs.renameSync(tmpPath, this.persistPath);
-      this.persistenceHealthy = true;
+      if (!this.pgPool) this.persistenceHealthy = true;
     } catch {
-      this.persistenceHealthy = false;
+      if (!this.pgPool) this.persistenceHealthy = false;
     }
   }
 
@@ -138,6 +204,7 @@ export class LinkSentryStore {
         submittedByUid: 'seed-uid-01',
         submittedBy: 'pioneer_audit',
         demoSession: true,
+        sampleData: true,
         submittedAt: now,
         url: 'https://wallet-pinet.xyz/unlock-passphrase',
         hostname: 'wallet-pinet.xyz',
@@ -155,6 +222,7 @@ export class LinkSentryStore {
         submittedByUid: 'seed-uid-02',
         submittedBy: 'pioneer_guard',
         demoSession: true,
+        sampleData: true,
         submittedAt: now,
         url: 'https://minepi.com.kyc-verify.top/claim',
         hostname: 'minepi.com.kyc-verify.top',
