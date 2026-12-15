@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,16 +13,17 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">🛡️</div>
+        <div class="brand-mark" aria-hidden="true">LS</div>
         <div>
-          <div class="brand-name">LinkSentry <span class="badge badge-cyan">PRE-FLIGHT GUARD</span></div>
+          <div class="brand-name">LinkSentry</div>
           <div class="brand-sub">Deterministic URL &amp; Phishing Inspector for the Pi Ecosystem</div>
         </div>
       </div>
 
       <div class="top-actions">
         <span id="networkPill" class="pill pill-muted">Checking network…</span>
-        <button id="btnDemoMode" class="btn btn-ghost" title="Activate 1-click Demo Session">⚡ #DEMO</button>
+        <button id="btnThemeToggle" class="btn btn-ghost" type="button">Dark</button>
+        <button id="btnDemoMode" class="btn btn-ghost" title="Activate 1-click Demo Session">#DEMO</button>
         <button id="btnPiAuth" class="btn btn-primary">Connect Pi Account</button>
       </div>
     </header>
@@ -34,12 +35,12 @@
 
     <!-- Navigation Tabs -->
     <nav class="tabs" role="tablist" aria-label="LinkSentry sections">
-      <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-scanner" data-tab="scanner">🔍 Scanner</button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-bulk" data-tab="bulk">📦 Bulk Scan <span class="tab-tag">PRO · 1 π</span></button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-watchlist" data-tab="watchlist">👁️ Watchlist</button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-community" data-tab="community">🚨 Community Evidence</button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-proof" data-tab="proof">🔐 Proof Center</button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-privacy" data-tab="privacy">📄 Privacy</button>
+      <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-scanner" data-tab="scanner">Scanner</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-bulk" data-tab="bulk">Bulk Scan <span class="tab-tag">1 π</span></button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-watchlist" data-tab="watchlist">Watchlist</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-community" data-tab="community">Community Evidence</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-proof" data-tab="proof">Proof Center</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-privacy" data-tab="privacy">Privacy</button>
     </nav>
 
     <!-- Main Content -->
@@ -123,7 +124,7 @@
         <div class="card">
           <div class="card-head">
             <div>
-              <h2>Bulk URL Inspector <span class="badge badge-gold">PI PAYMENTS UTILITY</span></h2>
+              <h2>Bulk URL Inspector</h2>
               <p class="muted">Single URL protection is always free. Unlock Pro Pass (<strong>1.0 Pi</strong>) to batch-inspect up to 15 links at once and monitor unlimited Watchlist domains.</p>
             </div>
             <button id="btnUnlockPro" class="btn btn-gold">Unlock Pro Pass (1.0 π)</button>

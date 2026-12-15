@@ -438,6 +438,20 @@ $('scanForm').addEventListener('submit', (e) => {
 });
 
 $('btnDemoMode').addEventListener('click', () => activateDemoSession(true));
+$('btnThemeToggle')?.addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  const next = cur === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', next);
+  $('btnThemeToggle').textContent = next === 'light' ? 'Dark' : 'Light';
+  try { localStorage.setItem('ls_theme', next); } catch {}
+});
+try {
+  const savedTheme = localStorage.getItem('ls_theme');
+  if (savedTheme === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    if ($('btnThemeToggle')) $('btnThemeToggle').textContent = 'Light';
+  }
+} catch {}
 $('btnPiAuth').addEventListener('click', () => connectPiAccount());
 $('btnUnlockPro').addEventListener('click', () => unlockProPass());
 $('btnRunBulk').addEventListener('click', () => runBulkScan());
